@@ -1,0 +1,4 @@
+# Too large for GitHub (>100 MB): 6.3M-row source dataset
+data/NovaCrest_Transactions.csv
+data/transaction.csv
+*.csv.gz

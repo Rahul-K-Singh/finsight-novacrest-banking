@@ -1,0 +1,194 @@
+6.1
+created topics txn-raw (3 partitions) and txn-flagged (1 partition)
+
+6.2
+converted transaction.csv to json (~1000 mssg/sec) using producer.py and this json o/p become i/p for txn-raw
+
+6.3
+configure Kafka HDFS Sink connector
+i/p: txn-raw
+o/p: /finsight/raw/transactions/
+Format: Parquet
+Partition: step
+======================================================================================================================================
+7.1
+created fraud_stream.py
+i/p: txn-raw
+rule: type=TRANSFER OR CASH_OUT AND amount>200000 AND newbalanceDest=0
+o/p1: txn-flagged 
+o/p2: /finsight/checkpoints/fraud (if interrupted) -> R1
+o/p3: /finsight/processed/streaming_metrics/ (fraud rate summary) -> R2
+
+7.2
+created churn_stream.py
+i/p: txn-raw
+rule: if 2 or more signal occur within 24hr window ( 
+*drop in transaction frequency.
+*drop in average transaction amount.
+*CASH_OUT only.
+*post-transaction balance reaches $500 or below.
+)
+o/p1: txn-churn
+o/p2: /finsight/processed/churn_alerts/ (as Parquet)
+churn must run alongside fraud -> R1
+creation of txn-churn -> R2
+
+7.3
+i/p: /finsight/raw/transactions/ 
+rule: computes risk score (
+*transaction frequency
+*average transfer amount
+*CASH_OUT proportion
+*count of unique destination-account
+)
+o/p1: /finsight/processed/risk_scores/ 
+risk_score (0-1)
+segmentation: Low (<0.25), Medium (0.25–0.60), High (>0.60) -> R1
+o/p2: /finsight/processed/daily_summary/ -> R2
+cron: for night time scheduling
+
+7.4
+i/p: /finsight/raw/transactions/ 
+rule: compute CLV (
+*transaction volume (30%)
+*transaction frequency (25%)
+*transaction type diversity (25%)
+*recency (20%, zeroed out beyond 48 steps of inactivity)
+clv (0-1)
+segmentation: High Value (>0.70), Growth Potential (0.40–0.70), At Risk (<0.40)
+)
+o/p: /finsight/processed/clv_scores/ 
+CLV o/p at must be reg as a ext Hive table finsight.customer_clv -> R1
+CLV must be independent of risk scoring -> R2
+
+7.5
+i/p: finsight.transactions
+*finsight.transaction ext table creation in 7.5
+*but it was meant to be in 8.1
+*coz 7.5 says "against the Hive warehouse" without telling where it is
+1st Spark SQL (weekly compliance summary) 
+2nd Spark SQL (customer-level fraud summary)
+o/p: /finsight/processed/customer_fraud_summary/ -> R1
+Both must be wrapped in a single script (spark_sql_jobs.py) that accepts --mode arg to run either compliance or customer summary -> R2
+
+7.6
+i/p: finsight.transactions
+3rd Spark SQL (Dormancy)
+rule:
+*account type customer only
+*inactive for more than 72 steps
+*have at least 5 recorded prior transactions
+o/p1: /finsight/processed/dormancy_report/ (as Parquet) 
+o/p2: /finsight/exports/dormancy_report.csv (as CSV)
+segmentation: Dormant (72–120), Severely Dormant (>120) to use in BI pg3 -> R1
+added as a third --mode to spark_sql_jobs.py -> R2
+======================================================================================================================================
+8.1
+*alrdy created ext table in 7.5
+create view on top of this as finsight.vw_fraud_transactions where isFraud = 1 -> R1
+Table statistics on finsight.transactions -> R2
+
+8.2
+2nd hive table finsight.txn_summary_mart and populated by INSERT OVERWRITE via finsight.transactions (here we use max for lastBalance coz there was no time col for transactions)
+Table statistics on finsight.txn_summary_mart -> R1
+txn_summary_mart for Alteryx -> R2 
+
+8.3
+create finsightDB with customer as collection 
+i/p: novacrest_customers.json
+Compound index on customerId and segment -> R1 
+validation -> R2
+
+8.4
+No neo4j_loader.py script was provided (the graph was populated via LOAD CSV with MERGE; header name was changed)
+fraud ring query to identify accounts with more than three distinct inbound senders 
+======================================================================================================================================
+9.1
+i/p1: /finsight/processed/customer_fraud_summary/ from Parquet to CSV using coalesce
+i/p2: MongoDB customers collection was exported directly (rather using the original JSON) to demonstrate the pipeline (
+Loading the exported JSON directly into Alteryx gives an error (File type not supported), so it was converted to CSV 
+)
+Select 
+join 
+Formula
+o/p: as XLSX 
+
+9.2
+i/p: /finsight/processed/daily_summary/ from Parquet to CSV using coalesce
+select
+filter
+summarize
+o/p: as CSV ======================================================================================================================================
+10.1
+Source: txn-flagged (11200 -> 5600)
+
+KPI1
+Card visual, isFraud (txn_flagged) into Values, agg to Count 
+
+KPI2
+Fraud Rate % (measure, on txn_flagged): 
+DIVIDE(COUNTROWS(txn_flagged), SUM(Transaction_Summary[Sum_txn_volume])) * 100
+Card visual, new measure into Values 
+
+KPI3
+Card visual, amount into Values 
+
+KPI4
+//true +ve: 1st=actual, 2nd=predicted
+//false +ve
+//true -ve
+//false -ve 
+False Positive Rate % (measure, on txn_flagged): 
+DIVIDE(CALCULATE(COUNTROWS(txn_flagged), txn_flagged[isFraud] = 0), COUNTROWS(txn_flagged)) * 100
+Card visual, new measure into Values
+
+Line chart
+X-axis = step, Y-axis = isFraud (Count)
+
+Bar chart
+X-axis = type, Y-axis = type (Count)
+
+Table
+step, type, amount, nameOrig, nameDest, isFraud — all set to Don't summarize
+======================================================================================================================================
+10.2
+Source: Customer Risk Blend 
+
+Scatter plot
+X-axis = composite_risk_score (instead of risk_score as per 9.1 spec) (Don't summarize)
+Y-axis = churn_probability (Don't summarize)
+Legend = segment
+
+Bar chart
+X-axis = segment
+Y-axis = customerId (Count)
+
+Heatmap
+Category = preferred_channel, segment
+Values = churn_probability 
+
+Donut chart
+Legend = clv_tier, Values = customerId (Count)
+======================================================================================================================================
+10.3
+Source: Transaction Summary
+//sum_txn_volume → transaction_count
+//sum_txn_fraud → fraud_count
+
+Line chart
+Fraud Rate2 % (measure, on Transaction_Summary):
+DIVIDE(SUM(Transaction_Summary[Fraud Count]), SUM(Transaction_Summary[Transaction Count]))*100
+X-axis = step, Y-axis = new measure, Target line (magnifying symbol → add X/Y-axis const line → provide any value)
+
+Bar chart
+Total Volume USD (measure, on Transaction_Summary):
+SUMX(Transaction_Summary, Transaction_Summary[Avg_total_amount] * Transaction_Summary[Transaction Count])
+Axis = type, Values = new measure
+
+Compliance table
+type, transaction count, total volume USD, fraud count, fraud rate2
+
+Dormancy
+load from vm to windows
+query editor -> transform -> use first row as header (reason)
+Card visual, Values = customerId (count)

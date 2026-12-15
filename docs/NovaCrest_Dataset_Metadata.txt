@@ -1,0 +1,288 @@
+================================================================================
+FINSIGHT — NOVACREST BANK CAPSTONE DATASET METADATA REFERENCE
+================================================================================
+Project       : FinSight — End-to-End Banking Analytics Platform
+Client        : NovaCrest Bank
+Classification: Confidential
+================================================================================
+
+
+================================================================================
+DATASET INVENTORY
+================================================================================
+
+  #   Filename                          Type          Records    Primary Key
+  --  --------------------------------  ------------  ---------  ---------------
+  1   NovaCrest_Transactions.csv        CSV           6,300,000  txnId (derived)
+  2   noveacrest_customers.json         JSON          10,000     customerId
+  3   neo4j_accounts_nodes.csv          CSV (Graph)   499        accountId:ID
+  4   neo4j_transaction_nodes.csv       CSV (Graph)   1,554      txnId:ID
+  5   neo4j_sent_rels.csv               CSV (Graph)   1,554      —  (edge file)
+  6   neo4j_received_rels.csv           CSV (Graph)   1,554      —  (edge file)
+
+================================================================================
+
+
+--------------------------------------------------------------------------------
+DATASET 1 OF 6 — NovaCrest_Transactions.csv
+--------------------------------------------------------------------------------
+
+Description  :
+  The primary transactional source dataset for the FinSight capstone. It is a
+  synthetic dataset modelled on the PaySim mobile money transaction simulator,
+  representing 6.3 million financial transactions across five transaction types
+  processed by NovaCrest Bank. This dataset is the single source of truth that
+  feeds the Kafka ingestion pipeline, HDFS data lake, Hive warehouse, Spark
+  processing jobs, and Neo4j graph database. All downstream analytics are
+  ultimately derived from this file.
+
+Columns      : 11
+--------------------------------------------------------------------------------
+  #   Column Name      Datatype   Nullable   Description
+--------------------------------------------------------------------------------
+  1   step             INTEGER    NO         Time step representing 1 hour each;
+                                             168 steps = 7 simulation days
+  2   type             STRING     NO         Transaction category
+                                             Allowed: CASH_IN, CASH_OUT,
+                                             DEBIT, PAYMENT, TRANSFER
+  3   amount           FLOAT      NO         Transaction amount in USD
+                                             Always positive; >= 0
+  4   nameOrig         STRING     NO         Originating account identifier
+                                             Prefix C = Customer account
+  5   oldbalanceOrg    FLOAT      NO         Sender account balance before
+                                             the transaction
+  6   newbalanceOrig   FLOAT      NO         Sender account balance after
+                                             the transaction
+  7   nameDest         STRING     NO         Destination account identifier
+                                             Prefix C = Customer account
+                                             Prefix M = Merchant account
+  8   oldbalanceDest   FLOAT      NO         Recipient account balance before
+                                             the transaction
+  9   newbalanceDest   FLOAT      NO         Recipient account balance after
+                                             the transaction
+ 10   isFraud          INTEGER    NO         Ground truth fraud label
+                                             0 = Legitimate transaction
+                                             1 = Confirmed fraudulent
+ 11   isFlaggedFraud   INTEGER    NO         System flag for large transfers
+                                             0 = Not flagged
+                                             1 = Flagged (amount > 200,000
+                                             and type = TRANSFER)
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+DATASET 2 OF 6 — noveacrest_customers.json
+--------------------------------------------------------------------------------
+
+Description  :
+  A synthetic JSON dataset containing 10,000 customer profile documents
+  representing NovaCrest Bank's retail customer base. Each document captures
+  demographic, behavioural, product, and risk attributes for one customer.
+  This dataset is loaded into MongoDB and serves as the enrichment layer for
+  transaction-level analysis, enabling Customer 360 views and Alteryx blending
+  workflows that join customer profiles to transaction history.
+
+Document Structure : 17 fields per document
+--------------------------------------------------------------------------------
+  #   Field Name              Datatype   Nullable   Description
+--------------------------------------------------------------------------------
+  1   customerId              STRING     NO         Unique customer identifier
+                                                    Matches nameOrig/nameDest
+                                                    in transactions dataset
+                                                    Format: C + 10 digits
+  2   name                    STRING     NO         Synthetic full name of the
+                                                    customer
+  3   age                     INTEGER    NO         Customer age (18–72)
+  4   country                 STRING     NO         Country of residence
+                                                    Allowed: US, UK, CA, AU,
+                                                    SG, AE, IN, NG, ZA, DE
+  5   segment                 STRING     NO         Customer tier classification
+                                                    Allowed: Premium, Standard,
+                                                    Basic, Private Banking,
+                                                    Student
+  6   annualIncome            INTEGER    YES        Annual income in USD
+                                                    Range varies by segment
+  7   products                ARRAY      NO         List of held products
+                                                    Allowed: savings,
+                                                    current_account, mortgage,
+                                                    credit_card, personal_loan,
+                                                    car_loan, fixed_deposit,
+                                                    investment_fund, insurance,
+                                                    overdraft
+  8   productCount            INTEGER    NO         Count of products array
+                                                    (pre-computed for query
+                                                    performance)
+  9   kyc_status              STRING     NO         KYC verification status
+                                                    Allowed: verified, pending,
+                                                    under_review
+                                                    Distribution: ~88% verified,
+                                                    ~8% pending, ~4% under_review
+ 10   risk_score              FLOAT      NO         Individual fraud risk score
+                                                    Range: 0.0 – 1.0
+                                                    Calibrated by segment
+ 11   churn_probability       FLOAT      NO         Likelihood of customer
+                                                    churn. Range: 0.0 – 1.0
+                                                    Calibrated by segment
+ 12   composite_risk_score    FLOAT      NO         Weighted combination:
+                                                    (risk_score x 0.6) +
+                                                    (churn_probability x 0.4)
+                                                    Range: 0.0 – 1.0
+ 13   account_opened          DATE       NO         Date account was opened
+                                                    Format: YYYY-MM-DD
+                                                    Range: 2015-01-01 to
+                                                    2023-12-31
+ 14   last_transaction_date   DATE       YES        Most recent transaction date
+                                                    Format: YYYY-MM-DD
+ 15   preferred_channel       STRING     NO         Customer's preferred banking
+                                                    channel. Allowed: mobile,
+                                                    online, branch, atm,
+                                                    telephone
+ 16   email_verified          BOOLEAN    NO         Whether email is verified
+                                                    true / false
+ 17   is_active               BOOLEAN    NO         Account active status
+                                                    Distribution: ~92% true,
+                                                    ~8% false
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+DATASET 3 OF 6 — neo4j_accounts_nodes.csv
+--------------------------------------------------------------------------------
+
+Description  :
+  Node definition file for the NovaCrest fraud knowledge graph. Contains one
+  record per unique account (both customer and merchant) that appears as either
+  an originator or recipient in the filtered transaction dataset. Loaded into
+  Neo4j as Account nodes using the neo4j_loader.py script.
+
+Source       : Derived from NovaCrest_Transactions.csv
+               (distinct values of nameOrig and nameDest)
+Format       : CSV — Neo4j Admin Import format
+Delimiter    : Comma (,)
+Target DB    : Neo4j — node label: Account
+Primary Key  : accountId:ID
+
+Columns      : 3
+--------------------------------------------------------------------------------
+  #   Column Name     Datatype   Nullable   Description
+--------------------------------------------------------------------------------
+  1   accountId:ID    STRING     NO         Unique account identifier
+                                            Neo4j import ID field
+                                            Prefix C = Customer account
+                                            Prefix M = Merchant account
+  2   accountType     STRING     NO         Account classification
+                                            Allowed: CUSTOMER, MERCHANT
+  3   :LABEL          STRING     NO         Neo4j node label
+                                            Fixed value: Account
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+DATASET 4 OF 6 — neo4j_transaction_nodes.csv
+--------------------------------------------------------------------------------
+
+Description  :
+  Node definition file for Transaction entities in the NovaCrest fraud
+  knowledge graph. Contains one record per transaction drawn from the TRANSFER
+  and CASH_OUT subset of NovaCrest_Transactions.csv. Loaded into Neo4j as
+  Transaction nodes. This two-node model (Account + Transaction) enables
+  transaction properties to be queried directly on the graph path rather than
+  being buried on an edge.
+
+Source       : Filtered subset of NovaCrest_Transactions.csv
+               (type IN ('TRANSFER', 'CASH_OUT') only)
+Format       : CSV — Neo4j Admin Import format
+Delimiter    : Comma (,)
+Target DB    : Neo4j — node label: Transaction
+Primary Key  : txnId:ID
+
+Columns      : 6
+--------------------------------------------------------------------------------
+  #   Column Name     Datatype   Nullable   Description
+--------------------------------------------------------------------------------
+  1   txnId:ID        STRING     NO         Unique transaction identifier
+                                            Neo4j import ID field
+                                            Format: TXN + 6-digit zero-padded
+                                            integer (e.g., TXN000001)
+  2   step:int        INTEGER    NO         Time step of the transaction
+                                            1 step = 1 hour
+                                            Range: 1 – 168
+  3   type            STRING     NO         Transaction type
+                                            Allowed: TRANSFER, CASH_OUT
+  4   amount:float    FLOAT      NO         Transaction amount in USD
+  5   isFraud:int     INTEGER    NO         Ground truth fraud label
+                                            0 = Legitimate, 1 = Fraudulent
+  6   :LABEL          STRING     NO         Neo4j node label
+                                            Fixed value: Transaction
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+DATASET 5 OF 6 — neo4j_sent_rels.csv
+--------------------------------------------------------------------------------
+
+Description  :
+  Relationship definition file representing the SENT edge in the NovaCrest
+  fraud knowledge graph. Each record defines a directed relationship from an
+  Account node (the transaction originator) to a Transaction node. Together
+  with neo4j_received_rels.csv, it forms the complete two-hop graph path:
+  (Account)-[:SENT]->(Transaction)-[:RECEIVED_BY]->(Account)
+
+Source       : Derived from neo4j_transaction_nodes.csv + NovaCrest_Transactions.csv
+Format       : CSV — Neo4j Admin Import format
+Delimiter    : Comma (,)
+Target DB    : Neo4j — relationship type: SENT
+Primary Key  : None (edge file; uniqueness enforced by START_ID + END_ID)
+
+Columns      : 6
+--------------------------------------------------------------------------------
+  #   Column Name         Datatype   Nullable   Description
+--------------------------------------------------------------------------------
+  1   :START_ID           STRING     NO         accountId of the originating
+                                                Account node (nameOrig)
+  2   :END_ID             STRING     NO         txnId of the Transaction node
+  3   :TYPE               STRING     NO         Relationship type label
+                                                Fixed value: SENT
+  4   amount:float        FLOAT      NO         Transaction amount in USD
+                                                Denormalised onto relationship
+                                                for traversal efficiency
+  5   step:int            INTEGER    NO         Time step of the transaction
+  6   transactionType     STRING     NO         Transaction category
+                                                Allowed: TRANSFER, CASH_OUT
+--------------------------------------------------------------------------------
+
+Graph Pattern  : (Account {accountId: :START_ID}) -[:SENT]-> (Transaction {txnId: :END_ID})
+
+--------------------------------------------------------------------------------
+DATASET 6 OF 6 — neo4j_received_rels.csv
+--------------------------------------------------------------------------------
+
+Description  :
+  Relationship definition file representing the RECEIVED_BY edge in the
+  NovaCrest fraud knowledge graph. Each record defines a directed relationship
+  from a Transaction node to the destination Account node (the recipient).
+  Together with neo4j_sent_rels.csv it completes the full fraud traversal path.
+
+Source       : Derived from neo4j_transaction_nodes.csv + NovaCrest_Transactions.csv
+Format       : CSV — Neo4j Admin Import format
+Delimiter    : Comma (,)
+Target DB    : Neo4j — relationship type: RECEIVED_BY
+Primary Key  : None (edge file; uniqueness enforced by START_ID + END_ID)
+
+Columns      : 5
+--------------------------------------------------------------------------------
+  #   Column Name            Datatype   Nullable   Description
+--------------------------------------------------------------------------------
+  1   :START_ID              STRING     NO         txnId of the Transaction node
+  2   :END_ID                STRING     NO         accountId of the destination
+                                                   Account node (nameDest)
+  3   :TYPE                  STRING     NO         Relationship type label
+                                                   Fixed value: RECEIVED_BY
+  4   newbalanceDest:float   FLOAT      NO         Recipient account balance
+                                                   after the transaction
+                                                   Value = 0.0 indicates
+                                                   account-emptying fraud pattern
+  5   isFraud:int            INTEGER    NO         Ground truth fraud label
+                                                   0 = Legitimate, 1 = Fraudulent
+                                                   Denormalised for fast fraud
+                                                   path filtering
+--------------------------------------------------------------------------------
+================================================================================
+END OF METADATA FILE
+================================================================================
