@@ -29,9 +29,8 @@ data/
 ```
 
 ### Not in this repo (too large for GitHub)
-- `transaction.csv` / `NovaCrest_Transactions.csv` (~6.3M rows)
-- Power BI `.pbix` file
-- `customer_fraud_summary` and `clv_scores` Spark outputs
+`transaction.csv`, the `customer_fraud_summary` and `clv_scores` Spark outputs, and the Power BI `.pbix`.
+See [`docs/Large_Files_Not_In_Repo.md`](docs/Large_Files_Not_In_Repo.md) for what each one contains and where it fits in the pipeline.
 
 ## Datasets
 | File | Records | In repo |
