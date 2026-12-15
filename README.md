@@ -18,11 +18,20 @@ Kafka (ingestion) → HDFS data lake (Parquet) → Spark / Spark SQL jobs → Hi
 
 ## Repository layout
 ```
-docs/    Full specification (PDF), dataset metadata reference, implementation notes
+docs/          Full specification (PDF), dataset metadata reference, implementation notes
+report/        Project report (.docx) and presentation (.pptx)
+dashboards/    Power BI dashboard export (PDF)
 data/
-  customers/   novacrest_customers.json (10,000 synthetic customer profiles)
-  neo4j/       accounts / transaction nodes and SENT / RECEIVED_BY relationship CSVs
+  customers/   novacrest_customers.json (source) + MongoDB export (JSON / CSV)
+  neo4j/       Account / Transaction nodes and SENT / RECEIVED_BY relationship CSVs
+  alteryx/     Customer_Risk_Blend.xlsx, Transaction_Summary.csv, daily_summary.csv
+  exports/     txn_flagged.csv (streaming fraud output), dormancy_report.csv
 ```
+
+### Not in this repo (too large for GitHub)
+- `transaction.csv` / `NovaCrest_Transactions.csv` (~6.3M rows)
+- Power BI `.pbix` file
+- `customer_fraud_summary` and `clv_scores` Spark outputs
 
 ## Datasets
 | File | Records | In repo |
